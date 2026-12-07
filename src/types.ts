@@ -3,7 +3,7 @@
 export type Urgency = "low" | "normal" | "high" | "critical";
 export const URGENCIES: Urgency[] = ["low", "normal", "high", "critical"];
 
-export type Role = "owner" | "teammate" | "expert";
+export type Role = "owner" | "teammate" | "expert" | "model";
 
 export type RequestStatus = "pending" | "answered" | "expired" | "cancelled";
 
@@ -17,6 +17,8 @@ export interface AskInput {
   options?: string[];
   /** Set false to skip the answer cache for this request. */
   allowCache?: boolean;
+  /** Set false to skip the model ladder and go straight to humans. */
+  allowModels?: boolean;
 }
 
 export interface AskRequest extends AskInput {
@@ -61,6 +63,21 @@ export interface AnswerResult {
   cached_from?: string;
   cache_similarity?: number;
   note?: string;
+  /** Set when the model ladder ran: which tier answered or why it went to a human. */
+  ladder?: LadderSummary;
+}
+
+export interface LadderSummary {
+  decision: "answered" | "needs_human" | "error";
+  tier?: "cheap" | "frontier";
+  model?: string;
+  confidence?: number;
+  risk?: string;
+  reasons: string[];
+  matched_triggers?: string[];
+  cost_usd?: number;
+  /** Best model draft, kept even when a human was asked. */
+  draft?: string;
 }
 
 /**

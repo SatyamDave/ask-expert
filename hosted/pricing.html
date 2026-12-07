@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ask-expert: pricing</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#0b1220;color:#e5e7eb}
+main{max-width:980px;margin:0 auto;padding:56px 20px}
+h1{font-size:40px;margin:0 0 12px}p.sub{color:#9ca3af;font-size:18px;max-width:680px}
+.banner{background:#422006;color:#fde68a;padding:10px 14px;border-radius:8px;margin:0 0 28px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-top:36px}
+.card{background:#111827;border:1px solid #1f2937;border-radius:12px;padding:22px}
+.card.hot{border-color:#38bdf8}.price{font-size:30px;font-weight:700;margin:8px 0}
+ul{padding-left:18px;color:#cbd5e1;line-height:1.6}button{width:100%;padding:11px;border:0;border-radius:8px;background:#38bdf8;color:#0b1220;font-weight:700;cursor:pointer}
+button.ghost{background:#1f2937;color:#e5e7eb}small{color:#9ca3af}
+</style></head><body><main>
+<div class="banner">Test mode. Payments are not live. Buttons create Stripe test checkouts only when a test key is set.</div>
+<h1>A Postgres expert signs off before your agent touches prod.</h1>
+<p class="sub">Open source catches the dangerous commands. When the models are not sure, a vetted human expert answers inside your agent's tool call. Pay per review. Credit back if nobody answers.</p>
+<div class="grid">
+ <div class="card"><h3>Free</h3><div class="price">$0</div><ul><li>Guard hook for destructive commands</li><li>Model ladder, your own key</li><li>You and teammates answer</li><li>Local log</li></ul><button class="ghost" onclick="location.href='https://github.com/SatyamDave/ask-expert'">Install free</button></div>
+ <div class="card"><h3>Single review</h3><div class="price">$19</div><ul><li>One expert sign-off</li><li>Answer lands in the agent</li><li>Credit back after 2 h with no answer</li></ul><button onclick="buy('review-1')">Buy 1</button></div>
+ <div class="card hot"><h3>5-pack</h3><div class="price">$75</div><ul><li>$15 per review</li><li>Credits never expire</li></ul><button onclick="buy('review-5')">Buy 5</button></div>
+ <div class="card"><h3>Team</h3><div class="price">$249<small>/mo</small></div><ul><li>20 reviews a month</li><li>Priority queue</li><li>Shared audit log</li></ul><button onclick="buy('team')">Start Team</button></div>
+</div>
+<p><small>Response target under 30 minutes in covered hours. Not a guarantee.</small></p>
+<script>
+async function buy(plan){
+  const key = localStorage.getItem('aek') || prompt('Your ask-expert API key');
+  if(!key) return; localStorage.setItem('aek', key);
+  const r = await fetch('/v1/checkout',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({plan})});
+  const d = await r.json(); if(d.url) location.href = d.url; else alert(d.error || 'Checkout unavailable');
+}
+</script>
+</main></body></html>

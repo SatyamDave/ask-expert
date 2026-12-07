@@ -3,7 +3,9 @@ import type { Config } from "./config.js";
 import { buildChain, stepTimeoutMs } from "./config.js";
 import type { Store, RequestRow } from "./store.js";
 import { AnswerCache } from "./cache.js";
-import type { AnswerResult, AskInput, AskRequest, ChainStep, Channel, ExpertProvider, HumanReply, Similarity } from "./types.js";
+import type { AnswerResult, AskInput, AskRequest, ChainStep, Channel, ExpertProvider, HumanReply, LadderSummary, Similarity } from "./types.js";
+import type { EscalationLadder } from "./ladder/ladder.js";
+import type { LadderResult } from "./ladder/types.js";
 import type { TelemetrySink } from "./telemetry.js";
 import { NoopTelemetry } from "./telemetry.js";
 
@@ -15,6 +17,8 @@ export interface RouterDeps {
   similarity?: Similarity;
   telemetry?: TelemetrySink;
   log?: (msg: string) => void;
+  /** Optional model ladder tried before any human. */
+  ladder?: EscalationLadder;
 }
 
 interface Inflight {
@@ -26,6 +30,9 @@ interface Inflight {
   failed: Set<number>;
   done: boolean;
   waiters: Array<() => void>;
+  ladderCtrl?: AbortController;
+  /** Prepended to every human's notice once the models escalated. */
+  ladderNote?: string;
 }
 
 export function newRequestId(): string {
@@ -48,6 +55,13 @@ export function rowToResult(row: RequestRow): AnswerResult {
     if (row.cache_similarity != null) r.cache_similarity = Math.round(row.cache_similarity * 1000) / 1000;
   }
   if (row.note) r.note = row.note;
+  if (row.ladder_json) {
+    try {
+      r.ladder = JSON.parse(row.ladder_json) as LadderSummary;
+    } catch {
+      // ignore a corrupt row
+    }
+  }
   return r;
 }
 
@@ -71,6 +85,7 @@ export class Router {
     this.cache = new AnswerCache(deps.store, deps.similarity, {
       threshold: deps.config.cache.threshold,
       maxAgeDays: deps.config.cache.max_age_days,
+      includeModelAnswers: deps.config.cache.include_model_answers,
     });
     this.telemetry = deps.telemetry ?? new NoopTelemetry();
     this.log = deps.log ?? ((m) => process.stderr.write(`[ask_expert] ${m}\n`));
@@ -126,8 +141,74 @@ export class Router {
     f.timers.push(
       setTimeout(() => this.finish(f, "expired", undefined, -1, "No human answered before the request timeout."), config.escalation.request_timeout_seconds * 1000),
     );
-    this.startStep(f, 0);
+    if (input.allowModels !== false && this.ladderApplies(input.category)) this.runLadder(f);
+    else this.startStep(f, 0);
     return rowToResult(store.getRequest(request.id)!);
+  }
+
+  private ladderApplies(category: string): boolean {
+    const m = this.deps.config.models;
+    return Boolean(this.deps.ladder) && m.enabled && (m.categories.length === 0 || m.categories.includes(category));
+  }
+
+  /** Cheap model, then frontier model. Hands off to the human chain when they cannot settle it. */
+  private runLadder(f: Inflight): void {
+    const ladder = this.deps.ladder!;
+    const ctrl = new AbortController();
+    f.ladderCtrl = ctrl;
+    const timeout = AbortSignal.timeout(this.deps.config.models.timeout_seconds * 1000);
+    const signal = AbortSignal.any([ctrl.signal, timeout]);
+    const id = f.request.id;
+    this.log(`${id}: trying model ladder (${ladder.presetId})`);
+    ladder.run(f.request, signal).then(
+      (res) => {
+        if (f.done) return;
+        const summary = summarize(res);
+        this.deps.store.updateRequest(id, { ladder_json: JSON.stringify(summary) });
+        if (res.decision === "answered" && res.answeredBy) {
+          this.finishModel(f, res, summary);
+          return;
+        }
+        const draft = res.answer ? ` Best model draft: ${truncate(res.answer, 600)}` : "";
+        f.ladderNote = `Models escalated to a human (${res.reasons.join("; ")}).${draft}`;
+        this.startStep(f, 0);
+      },
+      (err: unknown) => {
+        if (f.done) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.log(`${id}: model ladder failed: ${msg}`);
+        const summary: LadderSummary = { decision: "error", reasons: [`model ladder failed: ${msg}`] };
+        this.deps.store.updateRequest(id, { ladder_json: JSON.stringify(summary) });
+        f.ladderNote = "Model ladder failed, asking humans directly.";
+        this.startStep(f, 0);
+      },
+    );
+  }
+
+  private finishModel(f: Inflight, res: LadderResult, summary: LadderSummary): void {
+    if (f.done) return;
+    f.done = true;
+    for (const t of f.timers) clearTimeout(t);
+    const t = res.answeredBy!;
+    const now = Date.now();
+    this.deps.store.updateRequest(f.request.id, {
+      status: "answered",
+      answer: t.answer,
+      answered_by: `model:${t.model}`,
+      answered_by_role: "model",
+      channel: `model-${t.tier}`,
+      answered_at: now,
+      latency_ms: now - f.request.createdAt,
+      escalation_level: 0,
+      went_past_owner: 0,
+      ladder_json: JSON.stringify(summary),
+    });
+    const row = this.deps.store.getRequest(f.request.id)!;
+    this.log(`${f.request.id}: answered by ${row.answered_by} (${t.tier})`);
+    this.emitTelemetry(row);
+    for (const w of f.waiters) w();
+    f.waiters = [];
+    this.inflight.delete(f.request.id);
   }
 
   /** Current state of a request. */
@@ -178,10 +259,11 @@ export class Router {
     f.started.push(index);
     this.deps.store.recordAttempt(f.request.id, index, step.role, step.name, step.via);
     this.log(`${f.request.id}: asking ${step.role} ${step.name} via ${step.via}`);
+    const fullNote = [f.ladderNote, note].filter(Boolean).join(" ") || undefined;
 
     let delivery: Promise<HumanReply>;
     try {
-      delivery = this.deliver(step, f.request, ctrl.signal, note);
+      delivery = this.deliver(step, f.request, ctrl.signal, fullNote);
     } catch (err) {
       delivery = Promise.reject(err);
     }
@@ -228,6 +310,7 @@ export class Router {
     if (f.done) return;
     f.done = true;
     for (const t of f.timers) clearTimeout(t);
+    f.ladderCtrl?.abort();
     f.controllers.forEach((c, i) => {
       if (i !== index) c?.abort();
     });
@@ -307,4 +390,23 @@ export function formatDuration(ms: number): string {
   if (s < 120) return `${s}s`;
   const m = Math.round(s / 60);
   return m < 120 ? `${m} min` : `${Math.round(m / 60)} h`;
+}
+
+function truncate(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(0, n - 1) + "…";
+}
+
+export function summarize(res: LadderResult): LadderSummary {
+  const t = res.answeredBy;
+  return {
+    decision: res.decision,
+    tier: t?.tier,
+    model: t?.model,
+    confidence: t?.confidence,
+    risk: t?.risk,
+    reasons: res.reasons,
+    matched_triggers: res.matchedTriggers.length ? res.matchedTriggers : undefined,
+    cost_usd: Math.round(res.costUsd * 1e6) / 1e6,
+    draft: res.decision === "needs_human" ? res.answer : undefined,
+  };
 }

@@ -1,4 +1,6 @@
 import type { Config } from "./config.js";
+import { HostedExpertProvider } from "./providers/hosted.js";
+import { createLadder, type EscalationLadder } from "./ladder/index.js";
 import { expandHome } from "./config.js";
 import { Store } from "./store.js";
 import { Router } from "./router.js";
@@ -48,13 +50,28 @@ export async function createRuntime(config: Config, opts: { storePath?: string; 
     if (config.experts.provider === "stub") {
       const o = config.experts.options as { answer?: string; delay_ms?: number };
       providers.push(new StubExpertProvider({ answer: o.answer, delayMs: o.delay_ms }));
+    } else if (config.experts.provider === "hosted") {
+      const o = config.experts.options as { api_key_env?: string; base_url?: string; poll_ms?: number };
+      const key = process.env[o.api_key_env ?? "ASK_EXPERT_API_KEY"];
+      const baseUrl = o.base_url ?? process.env.ASK_EXPERT_HOSTED_URL;
+      if (!key || !baseUrl) log("WARNING: hosted expert tier needs ASK_EXPERT_API_KEY and ASK_EXPERT_HOSTED_URL (not live yet). Skipping experts.");
+      else providers.push(new HostedExpertProvider({ apiKey: key, baseUrl, pollMs: o.poll_ms }));
     } else {
-      log(`WARNING: expert provider "${config.experts.provider}" is not available in v0. Only "stub" exists.`);
+      log(`WARNING: expert provider "${config.experts.provider}" is not available. Use "stub" or "hosted".`);
     }
   }
 
   const telemetry = config.telemetry.enabled ? new LocalTelemetry() : new NoopTelemetry();
-  const router = new Router({ config, store, channels, providers, telemetry, log });
+  let ladder: EscalationLadder | undefined;
+  if (config.models.enabled) {
+    try {
+      ladder = createLadder(config.models);
+      log(`model ladder on: ${config.models.cheap_model} -> ${config.models.frontier_model} (${config.models.mode}, preset ${config.models.preset})`);
+    } catch (e) {
+      log(`WARNING: model ladder disabled: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const router = new Router({ config, store, channels, providers, telemetry, log, ladder });
   for (const c of channels) await c.start?.();
 
   return {

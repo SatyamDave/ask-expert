@@ -15,7 +15,9 @@ function toolResult(r: AnswerResult | undefined, missingId?: string) {
     case "answered":
       summary = r.cached
         ? `Cached answer (similar question answered before by ${r.answered_by ?? "a human"}): ${r.answer}`
-        : `${r.answered_by} (${r.answered_by_role}) answered: ${r.answer}`;
+        : r.answered_by_role === "model"
+          ? `Model answer (${r.ladder?.tier ?? "model"} tier, ${r.answered_by}, confidence ${r.ladder?.confidence ?? "?"}). No human reviewed it. Ask again with allow_models=false if it does not fit: ${r.answer}`
+          : `${r.answered_by} (${r.answered_by_role}) answered: ${r.answer}`;
       break;
     case "pending":
       summary = `Still waiting for a human. Call get_answer with request_id "${r.request_id}" (optionally wait_seconds) to check again. Continue with other work meanwhile if you can.`;
@@ -34,14 +36,15 @@ function toolResult(r: AnswerResult | undefined, missingId?: string) {
   };
 }
 
-export function createMcpServer(router: Router, version = "0.1.0"): McpServer {
+export function createMcpServer(router: Router, version = "0.2.0"): McpServer {
   const server = new McpServer(
     { name: "ask-expert", version },
     {
       instructions:
         "Use ask_expert when you are stuck, when a decision needs human judgment, or before a risky or irreversible action " +
         "(schema migrations, data deletion, auth or security changes, architecture choices). Give a short question, the relevant " +
-        "context (diff, plan, error), and options when it is a choice. The owner is asked first, then teammates, then experts.",
+        "context (diff, plan, error), and options when it is a choice. If a model ladder is configured, a cheap model and then a " +
+        "frontier model try first; destructive or uncertain questions go to a human: the owner, then teammates, then experts.",
     },
   );
 
@@ -61,6 +64,7 @@ export function createMcpServer(router: Router, version = "0.1.0"): McpServer {
         options: z.array(z.string().min(1).max(200)).min(2).max(8).optional().describe("Fixed choices the human can tap, e.g. ['Design A', 'Design B']."),
         wait_seconds: z.number().min(0).max(MAX_WAIT_SECONDS).default(0).describe("0 = return immediately. >0 = block up to this many seconds for an answer."),
         allow_cache: z.boolean().default(true).describe("Set false to force a fresh human answer."),
+        allow_models: z.boolean().default(true).describe("Set false to skip the model ladder and go straight to a human."),
       },
     },
     async (args) => {
@@ -71,6 +75,7 @@ export function createMcpServer(router: Router, version = "0.1.0"): McpServer {
         category: args.category.toLowerCase(),
         options: args.options,
         allowCache: args.allow_cache,
+        allowModels: args.allow_models,
       });
       if (r.status === "pending" && args.wait_seconds > 0) {
         return toolResult(await router.waitFor(r.request_id, args.wait_seconds * 1000), r.request_id);

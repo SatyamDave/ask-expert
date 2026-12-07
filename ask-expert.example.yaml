@@ -19,7 +19,7 @@ teammates:
 # 3) Last resort. v0 ships only a stub adapter that contacts nobody.
 experts:
   enabled: false
-  provider: stub
+  provider: stub              # stub | hosted (hosted needs ASK_EXPERT_API_KEY, not live yet)
   options:
     # answer: "Looks fine, but take a backup first."   # set to make the stub reply
     delay_ms: 0
@@ -51,3 +51,21 @@ storage:
 # Anonymous, category-level counts only. OFF by default. v0 sends nothing anywhere.
 telemetry:
   enabled: false
+
+# 4) Model ladder, tried BEFORE any human: cheap model, then frontier model.
+#    Destructive or uncertain questions still go to a human, with the model draft attached.
+models:
+  enabled: false
+  mode: live                   # live | mock (offline test answers)
+  preset: postgres-migrations  # prompts + always-human rules for schema migrations
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_API_KEY
+  cheap_model: anthropic/claude-haiku-5.5
+  frontier_model: anthropic/claude-opus-5.5
+  cheap_min_confidence: 0.85
+  frontier_min_confidence: 0.7
+  human_on_disagreement: true
+  cheap_max_risk: low
+  human_risk: [high]
+  always_human_patterns: []    # extra regexes, e.g. ["my-prod-db\\.example\\.com"]
+  categories: []               # empty = every category

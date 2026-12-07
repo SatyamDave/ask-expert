@@ -1,0 +1,11 @@
+{
+  "name": "ask-expert",
+  "owner": { "name": "ask-expert contributors" },
+  "plugins": [
+    {
+      "name": "ask-expert",
+      "source": "./",
+      "description": "Migration safety for coding agents: a guard hook for destructive DB commands plus an ask_expert MCP tool."
+    }
+  ]
+}

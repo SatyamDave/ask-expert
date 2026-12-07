@@ -57,6 +57,8 @@ export interface CacheHit {
 export interface CacheOptions {
   threshold: number;
   maxAgeDays: number;
+  /** Reuse model-ladder answers too. Default false: the cache holds human answers. */
+  includeModelAnswers?: boolean;
 }
 
 /**
@@ -86,7 +88,7 @@ export class AnswerCache {
     const since = this.opts.maxAgeDays > 0 ? Date.now() - this.opts.maxAgeDays * 86_400_000 : 0;
     const optKey = options && options.length ? JSON.stringify(options) : null;
     let best: CacheHit | undefined;
-    for (const row of this.store.answeredForCache(since)) {
+    for (const row of this.store.answeredForCache(since, this.opts.includeModelAnswers ?? false)) {
       if (row.category !== category) continue;
       // Option questions only reuse answers to the same option set.
       if ((row.options_json ?? null) !== optKey) continue;

@@ -1,0 +1,41 @@
+{
+  "name": "ask-expert",
+  "displayName": "ask-expert: migration safety for coding agents",
+  "version": "0.2.0",
+  "description": "Stops destructive database migration commands until a human approves, and gives your agent an ask_expert tool: cheap model, then frontier model, then you.",
+  "author": { "name": "ask-expert contributors" },
+  "repository": "https://github.com/SatyamDave/ask-expert",
+  "license": "MIT",
+  "keywords": ["database", "migrations", "postgres", "prisma", "drizzle", "supabase", "safety", "human-in-the-loop", "mcp"],
+  "mcpServers": {
+    "ask-expert": {
+      "command": "npx",
+      "args": ["-y", "ask-expert@0.2.0", "serve"],
+      "env": {
+        "ASK_EXPERT_MODELS": "${user_config.models}",
+        "OPENROUTER_API_KEY": "${user_config.openrouter_api_key}",
+        "TELEGRAM_BOT_TOKEN": "${user_config.telegram_bot_token}"
+      }
+    }
+  },
+  "userConfig": {
+    "models": {
+      "type": "string",
+      "title": "Model ladder",
+      "description": "off (humans only), live (cheap then frontier model via OpenRouter, uses your key), or mock (offline test answers).",
+      "default": "off"
+    },
+    "openrouter_api_key": {
+      "type": "string",
+      "title": "OpenRouter API key (optional)",
+      "description": "Only used when Model ladder is live. Calls are billed to your OpenRouter account.",
+      "sensitive": true
+    },
+    "telegram_bot_token": {
+      "type": "string",
+      "title": "Telegram bot token (optional)",
+      "description": "Get questions on your phone. Without it, answer in a terminal with ask-expert pending / ask-expert answer.",
+      "sensitive": true
+    }
+  }
+}

@@ -1,5 +1,6 @@
-# Claude Code: register ask_expert as a user-level MCP server.
-# Replace the path with where you cloned and built the repo.
+# Claude Code, full plugin (guard hook + ask_expert tool + migration-safety skill):
+#   /plugin install ask-expert --marketplace SatyamDave/ask-expert
+# Tool only:
 claude mcp add ask-expert --scope user \
-  -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
-  -- node /path/to/ask-expert/dist/cli.js serve
+  -e ASK_EXPERT_MODELS=live -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" \
+  -- npx -y ask-expert serve

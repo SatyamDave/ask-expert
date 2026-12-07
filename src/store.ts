@@ -25,6 +25,8 @@ export interface RequestRow {
   cached_from: string | null;
   cache_similarity: number | null;
   note: string | null;
+  /** JSON LadderSummary when the model ladder ran. */
+  ladder_json: string | null;
 }
 
 export interface CliPending {
@@ -76,7 +78,8 @@ export class Store {
         cached INTEGER NOT NULL DEFAULT 0,
         cached_from TEXT,
         cache_similarity REAL,
-        note TEXT
+        note TEXT,
+        ladder_json TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status);
       CREATE TABLE IF NOT EXISTS attempts (
@@ -109,6 +112,13 @@ export class Store {
         consumed INTEGER NOT NULL DEFAULT 0
       );
     `);
+    this.addMissingColumns();
+  }
+
+  /** Columns added after v0.1. Older databases get them on open. */
+  private addMissingColumns(): void {
+    const cols = (this.db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes("ladder_json")) this.db.exec("ALTER TABLE requests ADD COLUMN ladder_json TEXT");
   }
 
   close(): void {
@@ -139,11 +149,12 @@ export class Store {
     this.db.prepare(sql).run(...values, id);
   }
 
-  /** Answered, human (non cached) entries usable as cache sources. */
-  answeredForCache(sinceMs: number): RequestRow[] {
+  /** Answered, non cached entries usable as cache sources. Model answers only when asked for. */
+  answeredForCache(sinceMs: number, includeModel = false): RequestRow[] {
     return this.db
       .prepare(
         `SELECT * FROM requests WHERE status = 'answered' AND cached = 0 AND answer IS NOT NULL AND created_at >= ?
+         ${includeModel ? "" : "AND COALESCE(answered_by_role, '') != 'model'"}
          ORDER BY created_at DESC LIMIT 5000`,
       )
       .all(sinceMs) as unknown as RequestRow[];

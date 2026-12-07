@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.SatyamDave/ask-expert",
+  "description": "Coding agents ask before risky DB migrations: cheap model, frontier model, then a human.",
+  "repository": { "url": "https://github.com/SatyamDave/ask-expert", "source": "github" },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "ask-expert",
+      "version": "0.2.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "serve" }],
+      "environmentVariables": [
+        { "name": "ASK_EXPERT_MODELS", "description": "off, live or mock. live calls models via OpenRouter.", "isRequired": false, "format": "string" },
+        { "name": "OPENROUTER_API_KEY", "description": "Needed only when ASK_EXPERT_MODELS=live.", "isRequired": false, "format": "string", "isSecret": true },
+        { "name": "TELEGRAM_BOT_TOKEN", "description": "Optional. Get questions on Telegram instead of the terminal.", "isRequired": false, "format": "string", "isSecret": true }
+      ]
+    }
+  ]
+}

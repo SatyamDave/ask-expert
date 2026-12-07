@@ -4,14 +4,16 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig, expandHome, buildChain } from "./config.js";
+import { loadConfig, loadConfigOrDefault, expandHome, buildChain } from "./config.js";
+import { guard, type GuardMode } from "./guard.js";
+import { createLadder } from "./ladder/index.js";
 import { createRuntime, usedChannels } from "./runtime.js";
 import { createMcpServer } from "./server.js";
 import { Store } from "./store.js";
 import { TelegramChannel } from "./channels/telegram.js";
 import { telemetryPreview } from "./telemetry.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 interface Parsed {
   cmd: string;
@@ -27,7 +29,7 @@ function parseArgs(argv: string[]): Parsed {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (i + 1 < argv.length && !argv[i + 1].startsWith("--") && !["json", "force", "help", "version"].includes(k)) flags[k] = argv[++i];
+      else if (i + 1 < argv.length && !argv[i + 1].startsWith("--") && !["json", "force", "help", "version", "mock", "local"].includes(k)) flags[k] = argv[++i];
       else flags[k] = true;
     } else positional.push(a);
   }
@@ -46,6 +48,8 @@ Usage:
   ask-expert log [--limit N]         Recent requests
   ask-expert stats [--json]          Local summary: categories, who answered, latency, past-owner rate
   ask-expert telemetry               Show telemetry status and exactly what would be shared
+  ask-expert ask <question...>       Run the model ladder on one question  [--context TEXT] [--mock]
+  ask-expert guard                   Hook for Claude Code (PreToolUse) / Cursor (beforeShellExecution)  [--mode ask|deny]
 
 Global flags: --config PATH, --db PATH`;
 
@@ -64,7 +68,7 @@ function examplePath(): string {
 }
 
 async function serve(flags: Parsed["flags"]): Promise<void> {
-  const { config, path } = loadConfig(typeof flags.config === "string" ? flags.config : undefined);
+  const { config, path } = loadConfigOrDefault(typeof flags.config === "string" ? flags.config : undefined);
   const rt = await createRuntime(config, { storePath: typeof flags.db === "string" ? resolve(expandHome(flags.db)) : undefined });
   process.stderr.write(`[ask_expert] v${VERSION} using ${path}\n`);
   const server = createMcpServer(rt.router, VERSION);
@@ -110,13 +114,19 @@ async function main(): Promise<void> {
     }
 
     case "doctor": {
-      const { config, path } = loadConfig(typeof flags.config === "string" ? flags.config : undefined);
+      const { config, path } = loadConfigOrDefault(typeof flags.config === "string" ? flags.config : undefined);
       console.log(`config: ${path}`);
       console.log(`database: ${expandHome(config.storage.path)}`);
       console.log("routing chain (category 'general'):");
       buildChain(config, "general").forEach((s, i) => console.log(`  ${i + 1}. ${s.role.padEnd(8)} ${s.name} via ${s.via}${s.address ? ` (${s.address})` : ""}`));
       const st = config.escalation.step_timeout_seconds;
       console.log(`step timeouts: low ${st.low}s, normal ${st.normal}s, high ${st.high}s, critical ${st.critical}s`);
+      const m = config.models;
+      console.log(
+        m.enabled
+          ? `model ladder: ON (${m.mode}) ${m.cheap_model} -> ${m.frontier_model}, preset ${m.preset}${m.mode === "live" && !process.env[m.api_key_env] ? ` (WARNING: ${m.api_key_env} is NOT set)` : ""}`
+          : "model ladder: off (set models.enabled in config, or ASK_EXPERT_MODELS=live|mock)",
+      );
       console.log(`cache: ${config.cache.enabled ? `on (threshold ${config.cache.threshold})` : "off"}; telemetry: ${config.telemetry.enabled ? "ON" : "off"}`);
       if (usedChannels(config).has("telegram")) {
         const token = process.env[config.channels.telegram.bot_token_env];
@@ -220,6 +230,35 @@ async function main(): Promise<void> {
         }
       }
       store.close();
+      return;
+    }
+
+    case "guard": {
+      // Hook entry point: JSON on stdin, decision JSON on stdout. Never crash the agent's tool call.
+      const chunks: Buffer[] = [];
+      for await (const c of process.stdin) chunks.push(c as Buffer);
+      let input: unknown;
+      try {
+        input = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      } catch {
+        return;
+      }
+      const mode: GuardMode = flags.mode === "deny" ? "deny" : "ask";
+      const preset = typeof flags.preset === "string" ? flags.preset : process.env.ASK_EXPERT_PRESET;
+      const res = guard(input, { mode, preset });
+      if (res?.output) process.stdout.write(JSON.stringify(res.output) + "\n");
+      return;
+    }
+
+    case "ask": {
+      // Try the model ladder on one question from the terminal. No humans involved.
+      const question = positional.join(" ").trim();
+      if (!question) throw new Error('usage: ask-expert ask "question" [--context TEXT] [--mock]');
+      const { config } = loadConfigOrDefault(typeof flags.config === "string" ? flags.config : undefined);
+      const models = { ...config.models, enabled: true, mode: flags.mock ? ("mock" as const) : config.models.mode };
+      const ladder = createLadder(models, undefined, { humansAvailable: true });
+      const res = await ladder.run({ question, context: typeof flags.context === "string" ? flags.context : undefined, urgency: "normal", category: "database" });
+      console.log(JSON.stringify({ decision: res.decision, tier: res.answeredBy?.tier, model: res.answeredBy?.model, confidence: res.answeredBy?.confidence, risk: res.answeredBy?.risk, reasons: res.reasons, matched_triggers: res.matchedTriggers, cost_usd: res.costUsd, answer: res.answer }, null, 2));
       return;
     }
 

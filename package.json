@@ -1,7 +1,7 @@
 {
   "name": "ask-expert",
-  "version": "0.1.0",
-  "description": "MCP server that lets AI agents escalate a question to a human (owner, teammates, then experts) and get the answer back as a tool result.",
+  "version": "0.2.0",
+  "description": "Migration safety for AI coding agents. Destructive DB commands wait for a human; routine questions go cheap model, frontier model, then you. MCP server + Claude Code plugin.",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -13,7 +13,9 @@
     "dist",
     "README.md",
     "LICENSE",
-    "ask-expert.example.yaml"
+    "ask-expert.example.yaml",
+    "hooks",
+    "examples/configs"
   ],
   "engines": {
     "node": ">=22.13"
@@ -22,17 +24,28 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "example": "tsx examples/agent-asks-cli.ts"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.bench.json",
+    "example": "tsx examples/agent-asks-cli.ts",
+    "bench": "tsx bench/run.ts",
+    "bench:live": "tsx bench/run.ts --live --max-usd 15",
+    "prepublishOnly": "npm run build && npm test"
   },
   "keywords": [
     "mcp",
     "model-context-protocol",
     "ai-agents",
     "human-in-the-loop",
-    "telegram",
+    "database",
+    "migrations",
+    "postgres",
+    "prisma",
+    "drizzle",
+    "alembic",
+    "supabase",
     "claude-code",
-    "cursor"
+    "cursor",
+    "codex",
+    "llm-router"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -44,5 +57,10 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "mcpName": "io.github.SatyamDave/ask-expert",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SatyamDave/ask-expert.git"
   }
 }

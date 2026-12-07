@@ -5,3 +5,6 @@ dist/
 *.db-shm
 .env
 .ask-expert/
+.hosted/
+bench/data/raw-so.json
+bench/results/

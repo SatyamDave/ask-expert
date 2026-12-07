@@ -1,218 +1,152 @@
-# ask_expert
+# ask-expert
 
-**Let your AI agent ask a human when it is stuck, and get the answer back as a tool result.**
+**Your coding agent should not be the last line of defense for your database.**
 
-`ask_expert` is a small open-source [MCP](https://modelcontextprotocol.io) server. Any MCP agent (Claude Code, Cursor, Codex, your own) can call it with a question like *"Is this migration safe to run on prod?"* or *"Design A or B?"*. It pings you on Telegram first, then your teammates if you are busy, then (optionally) an expert provider. The first human reply goes straight back to the agent.
+ask-expert is an open-source MCP server and Claude Code plugin for teams that let AI agents touch Postgres schema migrations.
 
-```
-agent ──ask_expert──▶ you (Telegram) ──no answer in 3 min──▶ teammate ──▶ expert provider (stub)
-   ▲                                                                           │
-   └─────────────────────── first reply wins, returned as tool result ◀────────┘
-```
+- **Guard.** Destructive migration commands (`prisma migrate reset`, `drizzle-kit push --force`, `DROP TABLE`, `alembic downgrade`, a shadow DB URL pointed at prod) stop and wait for a human.
+- **Ladder.** Routine migration questions go cache, then a cheap model, then a frontier model. Only the hard or risky ones reach you.
+- **Human.** You answer on Telegram or in a terminal. Teammates next. A vetted Postgres expert last (hosted tier).
 
-Built for coding agents that need a senior engineer's sign-off before doing something risky.
+Works with Claude Code, Cursor, Codex, and any MCP client. Prisma, Drizzle, Alembic, Rails, Django, TypeORM, Knex, Flyway, Supabase.
 
-- **Routing chain**: owner, then named teammates (optionally per category), then a pluggable expert provider. Escalates on timeout, scaled by urgency.
-- **First reply wins**: after escalating, earlier people can still answer. Everyone else is told it is handled.
-- **Telegram**: question with context, tap an option button or reply in thread.
-- **CLI channel**: answer from a terminal, for testing or solo use.
-- **Answer cache**: near-duplicate questions get the previous answer instantly, flagged `cached: true`.
-- **Local log**: every request goes into SQLite (category, urgency, who answered, latency, whether it went past the owner). `ask-expert stats` summarizes it.
-- **Private by default**: no accounts, no servers, no telemetry unless you turn it on (and v0 sends nothing even then).
+## Why
 
-## 2-minute quickstart
+Agents with database access have wiped real databases this year:
 
-### 1. Install
+- Claude Code ran `drizzle-kit push --force` on a production Postgres and wiped 60+ tables. ([GitHub issue](https://github.com/anthropics/claude-code/issues/27063))
+- A Cursor agent deleted PocketOS's production database and its backups while working on a staging task. ([O'Reilly](https://www.oreilly.com/radar/when-an-agent-deletes-the-production-database/))
+- An agent ran `prisma migrate diff` with the production URL as the shadow database, and Prisma reset it. Single-source report. ([write-up](https://www.manifold.security/incidents/anthropic-supabase-prisma-wipe-2026))
 
-Requires Node.js 22.13 or newer (uses the built-in `node:sqlite`, so there is nothing native to compile).
+The first and third commands match the guard's patterns. The second went through a cloud API token, which is why the guard is one layer, not the only one: keep prod credentials away from agents.
+
+## Install
+
+**Claude Code (plugin: guard + tool + skill)**
 
 ```bash
-git clone <this repo> ask-expert && cd ask-expert
-npm install && npm run build
-npm link            # puts `ask-expert` on your PATH (optional)
-ask-expert init     # writes ~/.ask-expert/config.yaml
+/plugin install ask-expert --marketplace SatyamDave/ask-expert
 ```
 
-Try it without Telegram first:
+**Any MCP client (tool only)**
 
 ```bash
-npm run example     # starts the MCP server, plays an agent, answers via the CLI channel
+claude mcp add ask-expert -- npx -y ask-expert serve
 ```
 
-### 2. Create a Telegram bot
+Cursor (`.cursor/mcp.json` + guard in `.cursor/hooks.json`) and Codex (`config.toml`): see [`examples/configs`](examples/configs).
 
-1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, pick a name. Copy the token.
-2. Put it in your environment (never in the config file):
-   ```bash
-   export TELEGRAM_BOT_TOKEN=123456:ABC...
-   ```
-3. Open your new bot in Telegram and send `/start`.
-4. Find your chat id and put it in `owner.address` in `~/.ask-expert/config.yaml`:
-   ```bash
-   ask-expert telegram-whoami
-   # 123456789   private   yourname
-   ```
-5. Check everything:
-   ```bash
-   ask-expert doctor
-   ```
-
-Teammates do the same step 3 with your bot, then you add their chat ids under `teammates`.
-
-### 3. Add it to your agent
-
-**Claude Code**
+Zero config works. Questions land in your terminal:
 
 ```bash
-claude mcp add ask-expert --scope user \
-  -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
-  -- node /path/to/ask-expert/dist/cli.js serve
+npx ask-expert pending                  # see what the agent asked
+npx ask-expert answer ae_123 "Yes, staging only"
 ```
 
-**Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+Node 22.13+. No native deps.
 
-```json
-{
-  "mcpServers": {
-    "ask-expert": {
-      "command": "node",
-      "args": ["/path/to/ask-expert/dist/cli.js", "serve"],
-      "env": { "TELEGRAM_BOT_TOKEN": "${env:TELEGRAM_BOT_TOKEN}" }
-    }
-  }
-}
+## The ladder
+
+```
+agent ─ask_expert─▶ cache ─▶ cheap model ─▶ frontier model ─▶ you ─▶ teammates ─▶ expert
+                     │           │                │
+                     └─ answer if confident, low risk, models agree ─▶ back to agent
 ```
 
-**Codex** and others: see [`examples/configs`](examples/configs). If you ran `npm link`, you can use `"command": "ask-expert"` with no args.
+A question goes to a human when any of these is true:
 
-Then drop [`examples/AGENTS.snippet.md`](examples/AGENTS.snippet.md) into your `AGENTS.md` or `CLAUDE.md` so the agent knows when to ask.
+- It matches a destructive pattern (cheap model skipped).
+- A model rates the risk `high` or says it needs a human.
+- The frontier model is unsure (below `frontier_min_confidence`).
+- The frontier model disagrees with the cheap draft.
+
+The human sees the best model draft and why it escalated. Model answers are labeled `answered_by_role: "model"` so the agent knows no human checked them. They are not cached by default.
+
+Turn it on:
+
+```bash
+export ASK_EXPERT_MODELS=live           # or mock for offline
+export OPENROUTER_API_KEY=sk-or-...     # any OpenAI-compatible endpoint works
+npx ask-expert ask "Prisma P3005: schema is not empty on migrate deploy. Safe fix?"
+```
+
+Defaults: `anthropic/claude-haiku-5.5` then `anthropic/claude-opus-5.5` via OpenRouter. Change both in config.
+
+## Guard
+
+The plugin installs a `PreToolUse` hook on Bash. Safe commands pass silently. Destructive ones get an "ask" prompt and the agent is told to call `ask_expert` with the target database and the reason. Set `ASK_EXPERT_GUARD_MODE=deny` to block outright.
+
+Patterns live in [`src/ladder/presets.ts`](src/ladder/presets.ts). Test one:
+
+```bash
+echo '{"tool_input":{"command":"npx prisma migrate reset"}}' | npx ask-expert guard
+```
+
+## Config
+
+Optional. `ask-expert init` writes `~/.ask-expert/config.yaml`. Full example: [`ask-expert.example.yaml`](ask-expert.example.yaml).
+
+```yaml
+owner:     { name: You, channel: telegram, address: "123456789" }
+teammates: [{ name: Priya, channel: telegram, address: "987654321", categories: [database] }]
+models:
+  enabled: true
+  preset: postgres-migrations
+  cheap_model: anthropic/claude-haiku-5.5
+  frontier_model: anthropic/claude-opus-5.5
+  cheap_min_confidence: 0.85
+  frontier_min_confidence: 0.7
+  human_on_disagreement: true
+experts:   { enabled: false, provider: hosted }
+```
+
+Telegram setup: message [@BotFather](https://t.me/BotFather), `/newbot`, export `TELEGRAM_BOT_TOKEN`, send your bot `/start`, run `ask-expert telegram-whoami` for your chat id.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `ask_expert(question, context?, urgency?, category?, options?, wait_seconds?, allow_cache?)` | Creates a request. `wait_seconds: 0` (default) returns a `request_id` right away. `wait_seconds: 120` blocks up to 2 minutes for the answer. |
-| `get_answer(request_id, wait_seconds?)` | Polls a request, optionally blocking. |
-| `cancel_request(request_id)` | Cancels a pending request; humans are told no action is needed. |
+| `ask_expert(question, context?, urgency?, category?, options?, wait_seconds?, allow_cache?, allow_models?)` | Ask. Returns a `request_id`, or blocks up to `wait_seconds`. |
+| `get_answer(request_id, wait_seconds?)` | Poll. |
+| `cancel_request(request_id)` | Cancel. Humans are told. |
 
-`urgency` is `low`, `normal`, `high` or `critical`. `options` is 2 to 8 fixed choices shown as buttons.
+## Benchmark
 
-Result shape:
+150 real migration questions from Stack Overflow, each with its accepted answer and source URL, in [`bench/data/questions.jsonl`](bench/data/questions.jsonl). Three arms: one frontier model, the two-tier router, and the router plus a human flag. Human answers are never faked.
 
-```json
-{
-  "request_id": "ae_3f9c2a71b4",
-  "status": "answered",
-  "answer": "B: jobs queue + dead-letter",
-  "selected_option": "B: jobs queue + dead-letter",
-  "answered_by": "Priya (staff eng)",
-  "answered_by_role": "teammate",
-  "channel": "telegram",
-  "latency_ms": 184233,
-  "escalation_level": 1,
-  "went_past_owner": true
-}
+```bash
+npm run bench                                   # offline mock, free, tests the pipeline
+OPENROUTER_API_KEY=... npm run bench:live       # real models, hard cap $15
 ```
 
-`status` is `pending`, `answered`, `expired` or `cancelled`. Cache hits add `cached: true`, `cached_from` and `cache_similarity`.
+No live results published yet. See [`bench/README.md`](bench/README.md).
 
-### Example: a coding agent asks for sign-off
+## Hosted expert tier
 
-```jsonc
-// agent calls:
-{
-  "name": "ask_expert",
-  "arguments": {
-    "question": "Is this migration safe to run on prod during business hours?",
-    "context": "ALTER TABLE orders ADD COLUMN gift_note text NULL;\n-- Postgres 15, 12M rows, no default",
-    "category": "database",
-    "urgency": "high",
-    "wait_seconds": 300
-  }
-}
-```
-
-```jsonc
-// design choice with buttons:
-{
-  "name": "ask_expert",
-  "arguments": {
-    "question": "Design A or B for webhook retries?",
-    "context": "A: in-process retry loop with backoff.\nB: push failures to the existing jobs queue with a dead-letter table.",
-    "category": "architecture",
-    "options": ["A: in-process retries", "B: jobs queue + dead-letter"]
-  }
-}
-```
-
-## Config
-
-Search order: `--config PATH`, `$ASK_EXPERT_CONFIG`, `./ask-expert.yaml`, `~/.ask-expert/config.yaml`. YAML or JSON. `${VAR}` is expanded from the environment. Full example: [`ask-expert.example.yaml`](ask-expert.example.yaml).
-
-```yaml
-owner:     { name: You, channel: telegram, address: "123456789" }
-teammates:
-  - { name: Priya, channel: telegram, address: "987654321", categories: [database, security] }
-  - { name: Local reviewer, channel: cli }
-experts:   { enabled: false, provider: stub }
-escalation:
-  step_timeout_seconds: { low: 1800, normal: 600, high: 180, critical: 60 }
-  request_timeout_seconds: 7200
-cache:     { enabled: true, threshold: 0.8, max_age_days: 90 }
-storage:   { path: ~/.ask-expert/ask-expert.db }
-telemetry: { enabled: false }
-```
-
-How escalation works: the owner is asked. If nobody answers within the step timeout for that urgency, the next person in the chain is also asked, and so on. Earlier people can still answer. The first reply wins. If nobody answers before `request_timeout_seconds`, the request expires and the agent is told to proceed conservatively. If a step cannot be reached (no chat id, bad token), it is skipped immediately.
+Open source stays free. A hosted tier adds vetted Postgres experts as the last step of the chain. Not live yet. Design in [`hosted/`](hosted).
 
 ## CLI
 
 ```text
-ask-expert [serve]                 Start the MCP server on stdio
-ask-expert init [--local]          Write a starter config
-ask-expert doctor                  Check config, chain and Telegram token
-ask-expert telegram-whoami         Find chat ids that messaged your bot
-ask-expert pending                 Questions waiting on the CLI channel
-ask-expert answer <id> <text...>   Answer one  [--option N] [--as NAME]
-ask-expert log [--limit N]         Recent requests
-ask-expert stats [--json]          Categories, who answered, latency, past-owner rate
-ask-expert telemetry               Telemetry status and exactly what would be shared
+ask-expert [serve]            MCP server on stdio
+ask-expert ask <question>     Run the ladder once  [--context TEXT] [--mock]
+ask-expert guard              Hook for Claude Code / Cursor  [--mode ask|deny]
+ask-expert init [--local]     Write a starter config
+ask-expert doctor             Check config, ladder, Telegram
+ask-expert pending | answer   Answer from a terminal
+ask-expert log | stats        Local SQLite log
 ```
 
-The CLI channel and the server share the SQLite file, so you can answer from any terminal while the agent waits.
+## Privacy
 
-## Answer cache
-
-Before routing, the question is compared with earlier answered questions in the **same category** and with the **same option set**. Similarity is cosine over word and bigram counts; question text weighs 70%, context 30%, so the same question about very different code does not match. Hits return immediately with `cached: true` and nobody is pinged. Agents can pass `allow_cache: false` to force a fresh answer. Swap the scorer by passing any `Similarity` (`{ name, score(a, b) => 0..1 }`) to `Router`, for example an embedding model.
-
-## Telemetry
-
-**Off by default.** When enabled, only anonymous, category-level fields are recorded: category, urgency, final status, answering role (owner, teammate, expert), went past owner, cache hit, and a coarse latency bucket. Never question text, context, answers, names or addresses. v0 has no endpoint and sends nothing anywhere; `ask-expert telemetry` prints exactly what would be shared. The point is to learn, in aggregate, which kinds of questions agents need humans for.
-
-## Extending
-
-- **Channels** implement `Channel` (`src/types.ts`): `deliver(step, request, signal)` returns a promise of the human reply; optional `resolved()` tells the human how it ended. Telegram (`src/channels/telegram.ts`) is the reference. Slack and email are natural next ones.
-- **Expert providers** implement `ExpertProvider`: `ask(request, signal)`. v0 ships only `StubExpertProvider`, which contacts nobody. It exists to test the last step of the chain and as a template.
+Everything runs locally. SQLite log on your disk. No telemetry unless you turn it on, and nothing is sent even then. Model calls go only to the endpoint you configure.
 
 ## Development
 
 ```bash
-npm test            # vitest: routing, escalation, cache, logging, channels, MCP
-npm run typecheck
-npm run example     # end-to-end demo over stdio with the CLI channel
-npm run dev -- doctor
+npm install && npm test && npm run typecheck
+npm run example        # end-to-end demo over stdio
 ```
-
-## Limitations (v0)
-
-- Channels: Telegram and CLI only.
-- Expert provider: stub only. No real expert network.
-- Pending requests do not survive a server restart (they are marked expired; answered ones and the cache persist).
-- Each agent session starts its own server process. Run one Telegram bot token per running server, or Telegram will split updates between them.
-- Telegram questions are truncated around 2,800 characters of context.
-- Cache similarity is lexical, not semantic.
-- Telemetry has no endpoint yet.
-- Some MCP clients time out long tool calls. Use async mode (`wait_seconds: 0` plus `get_answer`) or raise the client's tool timeout.
 
 ## License
 

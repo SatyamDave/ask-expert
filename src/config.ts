@@ -20,6 +20,36 @@ const timeoutsSchema = z.object({
   critical: z.number().positive().default(60),
 });
 
+const riskSchema = z.enum(["low", "medium", "high"]);
+
+export const modelsSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** live = call the API. mock = offline deterministic answers (tests, demos). */
+  mode: z.enum(["live", "mock"]).default("live"),
+  /** Niche preset: prompts and always-human rules. */
+  preset: z.string().default("postgres-migrations"),
+  /** Any OpenAI-compatible endpoint. OpenRouter reaches every major model with one key. */
+  base_url: z.string().default("https://openrouter.ai/api/v1"),
+  /** Name of the env var holding the API key. The key itself never goes in config. */
+  api_key_env: z.string().default("OPENROUTER_API_KEY"),
+  cheap_model: z.string().default("anthropic/claude-haiku-5.5"),
+  frontier_model: z.string().default("anthropic/claude-opus-5.5"),
+  cheap_min_confidence: z.number().min(0).max(1).default(0.85),
+  frontier_min_confidence: z.number().min(0).max(1).default(0.7),
+  human_on_disagreement: z.boolean().default(true),
+  cheap_max_risk: riskSchema.default("low"),
+  human_risk: z.array(riskSchema).default(["high"]),
+  /** Extra regexes that always go to a human, on top of the preset. */
+  always_human_patterns: z.array(z.string()).default([]),
+  max_tokens: z.number().int().positive().default(900),
+  /** Only run the ladder for these categories. Empty means all. */
+  categories: z.array(z.string()).default([]),
+  /** Seconds before a model call is abandoned and the question goes to humans. */
+  timeout_seconds: z.number().positive().default(90),
+});
+
+export type ModelsConfig = z.infer<typeof modelsSchema>;
+
 export const configSchema = z.object({
   owner: personSchema,
   teammates: z.array(personSchema).default([]),
@@ -65,14 +95,18 @@ export const configSchema = z.object({
       threshold: z.number().min(0).max(1).default(0.8),
       /** Ignore cached answers older than this many days. 0 means never. */
       max_age_days: z.number().min(0).default(90),
+      /** Also reuse answers the model ladder gave. Off by default. */
+      include_model_answers: z.boolean().default(false),
     })
-    .default({ enabled: true, threshold: 0.8, max_age_days: 90 }),
+    .default({ enabled: true, threshold: 0.8, max_age_days: 90, include_model_answers: false }),
   storage: z
     .object({ path: z.string().default("~/.ask-expert/ask-expert.db") })
     .default({ path: "~/.ask-expert/ask-expert.db" }),
   telemetry: z
     .object({ enabled: z.boolean().default(false) })
     .default({ enabled: false }),
+  /** Model ladder tried before any human: cheap model, then frontier model. */
+  models: modelsSchema.default(modelsSchema.parse({})),
 });
 
 export type Config = z.infer<typeof configSchema>;
@@ -132,6 +166,28 @@ export function loadConfig(explicit?: string): { config: Config; path: string } 
   const text = readFileSync(path, "utf8");
   const format = extname(path) === ".json" ? "json" : "yaml";
   return { config: parseConfigText(text, format), path };
+}
+
+/**
+ * Zero-config defaults so `npx ask-expert` works with nothing set up:
+ * the owner answers in a terminal (ask-expert pending / answer). The model
+ * ladder stays off until ASK_EXPERT_MODELS=live (uses OPENROUTER_API_KEY)
+ * or ASK_EXPERT_MODELS=mock, so nobody gets billed by surprise.
+ */
+export function defaultConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return parseConfig({
+    owner: { name: "You", channel: "cli" },
+    models: {
+      enabled: env.ASK_EXPERT_MODELS === "live" || env.ASK_EXPERT_MODELS === "mock",
+      mode: env.ASK_EXPERT_MODELS === "mock" ? "mock" : "live",
+      preset: env.ASK_EXPERT_PRESET ?? "postgres-migrations",
+    },
+  });
+}
+
+export function loadConfigOrDefault(explicit?: string, env: NodeJS.ProcessEnv = process.env): { config: Config; path: string } {
+  if (explicit || findConfigPath()) return loadConfig(explicit);
+  return { config: defaultConfig(env), path: "built-in defaults (no config file found)" };
 }
 
 /** Build the ordered routing chain for one request. */
