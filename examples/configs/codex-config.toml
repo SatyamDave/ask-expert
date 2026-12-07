@@ -1,6 +1,6 @@
 # ~/.codex/config.toml
 [mcp_servers.ask-expert]
-command = "npx"
-args = ["-y", "ask-expert", "serve"]
+command = "node"
+args = ["/home/USER/ask-expert/dist/cli.js", "serve"]
 # Optional: model ladder and Telegram
 # env = { ASK_EXPERT_MODELS = "live", OPENROUTER_API_KEY = "sk-or-...", TELEGRAM_BOT_TOKEN = "123:ABC" }

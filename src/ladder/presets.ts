@@ -4,6 +4,8 @@
  * (Prisma, Drizzle, Alembic, Rails, Django, TypeORM, Knex, Flyway, Supabase).
  */
 
+import { DESTRUCTIVE_PATTERNS } from "./destructive.js";
+
 export interface Preset {
   id: string;
   title: string;
@@ -36,17 +38,7 @@ Rules of thumb you apply:
 - Adding NOT NULL or indexes on big tables: mention lock behaviour and CONCURRENTLY where it applies.
 - If migration history and the real schema disagree, diagnose before editing history.
 ${JSON_CONTRACT}`,
-  alwaysHuman: [
-    String.raw`\bdrop\s+(table|column|schema|database|type)\b`,
-    String.raw`\btruncate\b`,
-    String.raw`prisma\s+(migrate\s+reset|db\s+push\b[^\n]*--accept-data-loss)`,
-    String.raw`--accept-data-loss`,
-    String.raw`drizzle-kit\s+push[^\n]*--force`,
-    String.raw`--shadow-database-url`,
-    String.raw`\bdelete\s+from\s+\w+\s*(;|$)`,
-    String.raw`\b(alembic|knex|rails|rake|django|flyway)\b[^\n]*\b(downgrade|rollback|clean|reset|flush)\b`,
-    String.raw`\b(prod|production)\b[^\n]*\b(database|db|migrat)`,
-  ],
+  alwaysHuman: DESTRUCTIVE_PATTERNS,
 };
 
 export const GENERAL: Preset = {

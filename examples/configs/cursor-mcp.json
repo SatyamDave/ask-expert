@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "ask-expert": {
-      "command": "npx",
-      "args": ["-y", "ask-expert", "serve"],
+      "command": "node",
+      "args": ["/home/USER/ask-expert/dist/cli.js", "serve"],
       "env": {
         "ASK_EXPERT_MODELS": "live",
         "OPENROUTER_API_KEY": "${env:OPENROUTER_API_KEY}",

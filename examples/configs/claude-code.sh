@@ -3,4 +3,4 @@
 # Tool only:
 claude mcp add ask-expert --scope user \
   -e ASK_EXPERT_MODELS=live -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" \
-  -- npx -y ask-expert serve
+  -- node ~/ask-expert/dist/cli.js serve

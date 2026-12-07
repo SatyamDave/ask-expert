@@ -2,7 +2,7 @@
   "version": 1,
   "hooks": {
     "beforeShellExecution": [
-      { "command": "npx -y ask-expert guard" }
+      { "command": "node /home/USER/ask-expert/hooks/guard.mjs" }
     ]
   }
 }

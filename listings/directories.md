@@ -4,7 +4,7 @@ Common fields:
 - **Name:** ask-expert
 - **One-liner (<=100 chars):** Coding agents ask before risky DB migrations: cheap model, frontier model, then a human.
 - **Repo:** https://github.com/SatyamDave/ask-expert
-- **Install:** `npx -y ask-expert serve`
+- **Install:** `git clone https://github.com/SatyamDave/ask-expert && cd ask-expert && npm install --omit=dev`, then `node dist/cli.js serve` (npm package coming soon)
 - **Transport:** stdio
 - **License:** MIT
 - **Language:** TypeScript

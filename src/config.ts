@@ -169,7 +169,7 @@ export function loadConfig(explicit?: string): { config: Config; path: string } 
 }
 
 /**
- * Zero-config defaults so `npx ask-expert` works with nothing set up:
+ * Zero-config defaults so `ask-expert` works with nothing set up:
  * the owner answers in a terminal (ask-expert pending / answer). The model
  * ladder stays off until ASK_EXPERT_MODELS=live (uses OPENROUTER_API_KEY)
  * or ASK_EXPERT_MODELS=mock, so nobody gets billed by surprise.

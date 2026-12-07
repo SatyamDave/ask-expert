@@ -4,7 +4,7 @@
 
 ask-expert is an open-source MCP server and Claude Code plugin for teams that let AI agents touch Postgres schema migrations.
 
-- **Guard.** Destructive migration commands (`prisma migrate reset`, `drizzle-kit push --force`, `DROP TABLE`, `alembic downgrade`, a shadow DB URL pointed at prod) stop and wait for a human.
+- **Guard.** Destructive migration commands (`prisma migrate reset`, `prisma db push --force-reset`, `supabase db reset`, `drizzle-kit push --force`, `DROP TABLE`, `TRUNCATE`, `DELETE FROM` with no `WHERE`, `alembic downgrade`, a shadow DB URL pointed at prod), including when wrapped in `psql -c "..."`, `npx`, `bunx`, `pnpm dlx` or env prefixes, stop and wait for a human.
 - **Ladder.** Routine migration questions go cache, then a cheap model, then a frontier model. Only the hard or risky ones reach you.
 - **Human.** You answer on Telegram or in a terminal. Teammates next. A vetted Postgres expert last (hosted tier).
 
@@ -22,16 +22,25 @@ The first and third commands match the guard's patterns. The second went through
 
 ## Install
 
+> **npm package coming soon.** Until it is published, install from GitHub. The compiled CLI is committed in `dist/`, so a clone runs with plain `node`.
+
+```bash
+git clone https://github.com/SatyamDave/ask-expert.git ~/ask-expert
+cd ~/ask-expert && npm install --omit=dev
+```
+
 **Claude Code (plugin: guard + tool + skill)**
 
 ```bash
 /plugin install ask-expert --marketplace SatyamDave/ask-expert
 ```
 
+The plugin runs the server from its own checkout and the guard from `hooks/guard.mjs`. No npm package needed.
+
 **Any MCP client (tool only)**
 
 ```bash
-claude mcp add ask-expert -- npx -y ask-expert serve
+claude mcp add ask-expert -- node ~/ask-expert/dist/cli.js serve
 ```
 
 Cursor (`.cursor/mcp.json` + guard in `.cursor/hooks.json`) and Codex (`config.toml`): see [`examples/configs`](examples/configs).
@@ -39,8 +48,8 @@ Cursor (`.cursor/mcp.json` + guard in `.cursor/hooks.json`) and Codex (`config.t
 Zero config works. Questions land in your terminal:
 
 ```bash
-npx ask-expert pending                  # see what the agent asked
-npx ask-expert answer ae_123 "Yes, staging only"
+node ~/ask-expert/dist/cli.js pending                  # see what the agent asked
+node ~/ask-expert/dist/cli.js answer ae_123 "Yes, staging only"
 ```
 
 Node 22.13+. No native deps.
@@ -67,7 +76,7 @@ Turn it on:
 ```bash
 export ASK_EXPERT_MODELS=live           # or mock for offline
 export OPENROUTER_API_KEY=sk-or-...     # any OpenAI-compatible endpoint works
-npx ask-expert ask "Prisma P3005: schema is not empty on migrate deploy. Safe fix?"
+node ~/ask-expert/dist/cli.js ask "Prisma P3005: schema is not empty on migrate deploy. Safe fix?"
 ```
 
 Defaults: `anthropic/claude-haiku-5.5` then `anthropic/claude-opus-5.5` via OpenRouter. Change both in config.
@@ -76,10 +85,10 @@ Defaults: `anthropic/claude-haiku-5.5` then `anthropic/claude-opus-5.5` via Open
 
 The plugin installs a `PreToolUse` hook on Bash. Safe commands pass silently. Destructive ones get an "ask" prompt and the agent is told to call `ask_expert` with the target database and the reason. Set `ASK_EXPERT_GUARD_MODE=deny` to block outright.
 
-Patterns live in [`src/ladder/presets.ts`](src/ladder/presets.ts). Test one:
+Patterns live in [`src/ladder/destructive.ts`](src/ladder/destructive.ts) (copied into [`hooks/guard.mjs`](hooks/guard.mjs) for the plugin). Test one:
 
 ```bash
-echo '{"tool_input":{"command":"npx prisma migrate reset"}}' | npx ask-expert guard
+echo '{"tool_input":{"command":"npx prisma migrate reset"}}' | node hooks/guard.mjs
 ```
 
 ## Config

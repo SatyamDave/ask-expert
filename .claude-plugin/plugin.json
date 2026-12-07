@@ -9,8 +9,8 @@
   "keywords": ["database", "migrations", "postgres", "prisma", "drizzle", "supabase", "safety", "human-in-the-loop", "mcp"],
   "mcpServers": {
     "ask-expert": {
-      "command": "npx",
-      "args": ["-y", "ask-expert@0.2.0", "serve"],
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/cli.js", "serve"],
       "env": {
         "ASK_EXPERT_MODELS": "${user_config.models}",
         "OPENROUTER_API_KEY": "${user_config.openrouter_api_key}",

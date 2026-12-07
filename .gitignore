@@ -1,5 +1,5 @@
 node_modules/
-dist/
+dist/**/*.d.ts
 *.db
 *.db-wal
 *.db-shm

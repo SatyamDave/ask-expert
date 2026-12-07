@@ -1,3 +1,4 @@
+import { normalizeCommand } from "./destructive.js";
 import type { AskInput } from "../types.js";
 import type { Preset } from "./presets.js";
 import type { ChatMessage, LadderResult, ModelClient, Risk, TierAnswer } from "./types.js";
@@ -65,7 +66,7 @@ function asRisk(v: unknown): Risk {
 }
 
 export function matchTriggers(patterns: string[], ...texts: Array<string | undefined>): string[] {
-  const hay = texts.filter(Boolean).join("\n");
+  const hay = normalizeCommand(texts.filter(Boolean).join("\n"));
   return patterns.filter((p) => {
     try {
       return new RegExp(p, "im").test(hay);
