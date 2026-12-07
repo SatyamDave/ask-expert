@@ -1,0 +1,53 @@
+# ask_expert config. Copy to ./ask-expert.yaml or ~/.ask-expert/config.yaml
+# Secrets never go here. The Telegram token is read from an env var.
+
+# 1) Asked first. Usually you, the person running the agent.
+owner:
+  name: You
+  channel: telegram          # telegram | cli
+  address: "123456789"       # your Telegram chat id (run: ask-expert telegram-whoami)
+
+# 2) Asked next, in order, when the previous person does not answer in time.
+teammates:
+  - name: Priya (staff eng)
+    channel: telegram
+    address: "987654321"
+    categories: [database, architecture, security]   # optional filter; omit for all
+  # - name: Local reviewer
+  #   channel: cli
+
+# 3) Last resort. v0 ships only a stub adapter that contacts nobody.
+experts:
+  enabled: false
+  provider: stub
+  options:
+    # answer: "Looks fine, but take a backup first."   # set to make the stub reply
+    delay_ms: 0
+
+escalation:
+  # Seconds to wait at each step before also asking the next one.
+  # Earlier people can still answer after an escalation; first reply wins.
+  step_timeout_seconds:
+    low: 1800
+    normal: 600
+    high: 180
+    critical: 60
+  request_timeout_seconds: 7200
+
+channels:
+  telegram:
+    bot_token_env: TELEGRAM_BOT_TOKEN
+  cli:
+    poll_ms: 300
+
+cache:
+  enabled: true
+  threshold: 0.8      # 0..1 similarity needed to reuse an answer
+  max_age_days: 90
+
+storage:
+  path: ~/.ask-expert/ask-expert.db
+
+# Anonymous, category-level counts only. OFF by default. v0 sends nothing anywhere.
+telemetry:
+  enabled: false

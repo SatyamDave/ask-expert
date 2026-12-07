@@ -1,0 +1,5 @@
+# ~/.codex/config.toml
+[mcp_servers.ask-expert]
+command = "node"
+args = ["/path/to/ask-expert/dist/cli.js", "serve"]
+env = { TELEGRAM_BOT_TOKEN = "your-token-here" }

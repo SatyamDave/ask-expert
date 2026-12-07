@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ask-expert": {
+      "command": "node",
+      "args": ["/path/to/ask-expert/dist/cli.js", "serve"],
+      "env": { "TELEGRAM_BOT_TOKEN": "${env:TELEGRAM_BOT_TOKEN}" }
+    }
+  }
+}
