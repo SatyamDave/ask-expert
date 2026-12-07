@@ -83,10 +83,10 @@ def main():
         out.append({
             "so_id": q["question_id"], "tool": x["tool"], "title": html.unescape(q["title"]),
             "body": to_text(q["body"]), "tags": q["tags"], "score": q["score"],
-            "url": q["link"], "author": q["owner"].get("display_name"),
+            "url": q["link"], "author": html.unescape(q["owner"].get("display_name") or ""),
             "accepted_answer": to_text(a["body"]), "answer_score": a["score"],
             "answer_url": f"https://stackoverflow.com/a/{a['answer_id']}",
-            "answer_author": a["owner"].get("display_name"),
+            "answer_author": html.unescape(a["owner"].get("display_name") or ""),
         })
     OUT.write_text(json.dumps(out, indent=1))
     print(f"wrote {len(out)} items to {OUT}", file=sys.stderr)
